@@ -13,3 +13,4 @@
 - **空白单元格不合并**：避免把大量空值合并成大格。
 - **忽略首尾空格**：`"A "` 与 `"A"` 视为相同。
 - **处理范围**：仅当前工作表，或一次性处理全部工作表。
+<img width="1613" height="320" alt="image" src="https://github.com/user-attachments/assets/38e032a8-8b44-4375-9a6d-d7f1960ac385" />
