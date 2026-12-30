@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Excel 相同字段分级合并工具</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Microsoft YaHei", sans-serif;
+    background: #f4f6fa;
+    color: #1f2937;
+    padding: 24px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  .sub { color: #6b7280; font-size: 13px; margin-bottom: 20px; line-height: 1.6; }
+  .card {
+    background: #fff; border: 1px solid #e5e7eb; border-radius: 12px;
+    padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.04);
+  }
+  .drop {
+    border: 2px dashed #93c5fd; border-radius: 10px; padding: 34px 20px;
+    text-align: center; cursor: pointer; background: #f8fbff; transition: .15s;
+  }
+  .drop:hover, .drop.over { background: #eff6ff; border-color: #2563eb; }
+  .drop p { margin: 6px 0 0; color: #6b7280; font-size: 13px; }
+  .drop strong { color: #2563eb; }
+  input[type=file] { display: none; }
+  .row { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-end; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field label { font-size: 12px; color: #4b5563; font-weight: 600; }
+  select, input[type=number], input[type=text] {
+    height: 36px; border: 1px solid #d1d5db; border-radius: 8px; padding: 0 10px;
+    font-size: 14px; background: #fff; min-width: 150px;
+  }
+  input[type=number] { width: 110px; }
+  input[type=text] { width: 220px; }
+  .radio-group { display: flex; gap: 14px; align-items: center; height: 36px; flex-wrap: wrap; }
+  .radio-group label, .check-group label {
+    display: flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 400; cursor: pointer;
+  }
+  .check-group { display: flex; gap: 16px; align-items: center; height: 36px; flex-wrap: wrap; }
+  button {
+    height: 38px; padding: 0 18px; border: none; border-radius: 8px; background: #2563eb;
+    color: #fff; font-size: 14px; cursor: pointer; font-weight: 600;
+  }
+  button:hover { background: #1d4ed8; }
+  button:disabled { background: #9ca3af; cursor: not-allowed; }
+  button.ghost { background: #fff; color: #2563eb; border: 1px solid #2563eb; }
+  button.ghost:hover { background: #eff6ff; }
+  .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+  .chip {
+    background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 999px;
+    padding: 5px 12px; font-size: 12.5px; color: #334155;
+  }
+  .chip b { color: #1d4ed8; }
+  .msg { margin-top: 12px; font-size: 13px; min-height: 20px; }
+  .msg.ok { color: #047857; }
+  .msg.err { color: #b91c1c; }
+  .preview { overflow: auto; max-height: 460px; border: 1px solid #e5e7eb; border-radius: 8px; }
+  table { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+  th, td {
+    border: 1px solid #e5e7eb; padding: 6px 9px; white-space: nowrap;
+    max-width: 240px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
+  }
+  th { background: #f8fafc; position: sticky; top: 0; z-index: 1; }
+  td.merged { background: #eff6ff; font-weight: 600; }
+  .hint { font-size: 12px; color: #9ca3af; margin-top: 10px; line-height: 1.7; }
+  .hidden { display: none; }
+  .full { width: 100%; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Excel 相同字段分级合并工具</h1>
+  <div class="sub">
+    按 A→B→C… 的层级对相同内容做单元格合并。<b>不排序</b>时仅合并相邻且上级字段相同的连续行；
+    <b>多级排序</b>时先按 A、再按 B、再按 C… 排序，使相同值聚拢后再合并。
+  </div>
+
+  <div class="card">
+    <div class="drop" id="drop">
+      <div>📄 点击选择文件，或将 .xlsx / .xls / .csv 拖到此处</div>
+      <p>文件仅在本地浏览器处理，<strong>不会上传到服务器</strong></p>
+      <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" />
+    </div>
+  </div>
+
+  <div class="card hidden" id="configCard">
+    <div class="row">
+      <div class="field">
+        <label>工作表</label>
+        <select id="sheetSelect"></select>
+      </div>
+
+      <div class="field">
+        <label>总列数判断方式</label>
+        <div class="radio-group">
+          <label><input type="radio" name="colMode" value="auto" checked /> 自动检测</label>
+          <label><input type="radio" name="colMode" value="manual" /> 手动指定</label>
+        </div>
+      </div>
+
+      <div class="field" id="manualColWrap">
+        <label>有效总列数（从 1 开始）</label>
+        <input type="number" id="manualCols" min="1" step="1" placeholder="例如 12" disabled />
+      </div>
+
+      <div class="field">
+        <label>参与合并的列（留空 = 全部列）</label>
+        <input type="text" id="mergeCols" placeholder="如 A,B,C 或 1-5" />
+      </div>
+
+      <div class="field">
+        <label>合并方式</label>
+        <select id="mergeMode">
+          <option value="none">不排序：仅合并相邻相同行</option>
+          <option value="sort">多级排序：A→B→C… 排序后合并</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>排序方向（仅多级排序）</label>
+        <select id="sortDir">
+          <option value="asc">升序（A→Z / 小→大）</option>
+          <option value="desc">降序（Z→A / 大→小）</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>处理范围</label>
+        <select id="scope">
+          <option value="current">仅当前工作表</option>
+          <option value="all">全部工作表</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:16px;">
+      <div class="field">
+        <label>选项</label>
+        <div class="check-group">
+          <label><input type="checkbox" id="hasHeader" checked /> 首行为表头（不参与排序/合并）</label>
+          <label><input type="checkbox" id="skipEmpty" checked /> 空白单元格不合并</label>
+          <label><input type="checkbox" id="trimSpace" checked /> 比较时忽略首尾空格</label>
+        </div>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:18px;">
+      <div class="field">
+        <button id="processBtn">开始分级合并</button>
+      </div>
+      <div class="field">
+        <button id="exportBtn" class="ghost" disabled>导出新 Excel</button>
+      </div>
+    </div>
+
+    <div class="stats" id="stats"></div>
+    <div class="msg" id="msg"></div>
+    <div class="hint">
+      规则说明：<br />
+      1. 层级合并时，B 列只在「A 列相同」的连续范围内合并，C 列只在「A、B 都相同」的范围内合并，不会跨上级分组误合并。<br />
+      2. 不排序模式下，相同值若不相邻则不会合并（这是 Excel 合并的固有特性）；需要聚拢请选择多级排序。<br />
+      3. 多级排序按参与列从左到右依次作为关键字，排序稳定；空值默认排在最后。<br />
+      4. 导出的是值与合并区域，不保留原单元格样式（社区版 SheetJS 限制）。
+    </div>
+  </div>
+
+  <div class="card hidden" id="previewCard">
+    <div style="font-weight:600;margin-bottom:10px;">合并结果预览（前 50 行，蓝色为合并单元格）</div>
+    <div class="preview" id="preview"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const drop = $('drop'), fileInput = $('fileInput');
+  const configCard = $('configCard'), previewCard = $('previewCard');
+  const sheetSelect = $('sheetSelect'), manualColWrap = $('manualColWrap');
+  const manualCols = $('manualCols'), mergeColsInput = $('mergeCols');
+  const mergeMode = $('mergeMode'), sortDir = $('sortDir'), scopeSel = $('scope');
+  const hasHeader = $('hasHeader'), skipEmpty = $('skipEmpty'), trimSpace = $('trimSpace');
+  const processBtn = $('processBtn'), exportBtn = $('exportBtn');
+  const statsEl = $('stats'), msgEl = $('msg'), previewEl = $('preview');
+
+  let workbook = null, processedWb = null, currentFileName = 'data';
+
+  // ---------- 上传 ----------
+  drop.addEventListener('click', () => fileInput.click());
+  ['dragover', 'dragenter'].forEach(ev =>
+    drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(ev =>
+    drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => {
+    if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+  });
+  fileInput.addEventListener('change', e => {
+    if (e.target.files.length) handleFile(e.target.files[0]);
+  });
+
+  function handleFile(file) {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const data = new Uint8Array(ev.target.result);
+        workbook = XLSX.read(data, { type: 'array', cellDates: true });
+        currentFileName = file.name.replace(/\.[^.]+$/, '') || 'data';
+        processedWb = null;
+        exportBtn.disabled = true;
+        previewCard.classList.add('hidden');
+        setMsg('', '');
+        buildSheetOptions();
+        configCard.classList.remove('hidden');
+        setMsg('文件读取成功，请确认列数、合并列与合并方式。', 'ok');
+      } catch (err) {
+        setMsg('读取失败：' + err.message, 'err');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function buildSheetOptions() {
+    sheetSelect.innerHTML = '';
+    workbook.SheetNames.forEach(name => {
+      const opt = document.createElement('option');
+      opt.value = name; opt.textContent = name;
+      sheetSelect.appendChild(opt);
+    });
+    updateDetectedInfo();
+  }
+  sheetSelect.addEventListener('change', updateDetectedInfo);
+
+  document.querySelectorAll('input[name="colMode"]').forEach(r => {
+    r.addEventListener('change', () => {
+      const manual = document.querySelector('input[name="colMode"]:checked').value === 'manual';
+      manualCols.disabled = !manual;
+      manualColWrap.style.opacity = manual ? '1' : '.55';
+      if (manual) manualCols.focus();
+    });
+  });
+
+  // ---------- 检测 ----------
+  function detectCols(ws) {
+    if (ws['!ref']) return XLSX.utils.decode_range(ws['!ref']).e.c + 1;
+    let maxC = -1;
+    Object.keys(ws).forEach(k => {
+      if (k[0] === '!') return;
+      const a = XLSX.utils.decode_cell(k);
+      if (a.c > maxC) maxC = a.c;
+    });
+    return maxC + 1;
+  }
+  function detectRows(ws) {
+    return ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).e.r + 1 : 0;
+  }
+  function updateDetectedInfo() {
+    const name = sheetSelect.value;
+    if (!workbook || !name) return;
+    const ws = workbook.Sheets[name];
+    const cols = detectCols(ws), rows = detectRows(ws);
+    statsEl.innerHTML =
+      chip('检测行数', rows) + chip('检测列数', cols) +
+      chip('表头', hasHeader.checked ? '有' : '无');
+    manualCols.placeholder = '自动检测为 ' + cols;
+  }
+  hasHeader.addEventListener('change', updateDetectedInfo);
+
+  function chip(label, val) {
+    return `<span class="chip">${label}：<b>${val}</b></span>`;
+  }
+  function setMsg(text, type) {
+    msgEl.textContent = text;
+    msgEl.className = 'msg ' + (type || '');
+  }
+
+  // ---------- 列解析 ----------
+  function colLetterToIndex(letter) {
+    let n = 0;
+    for (const ch of letter.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+    return n - 1;
+  }
+  function parseColInput(str, total) {
+    str = (str || '').trim();
+    if (!str) return Array.from({ length: total }, (_, i) => i);
+    const set = new Set();
+    const tokens = str.split(/[,，;；\s]+/).filter(Boolean);
+    tokens.forEach(tok => {
+      const m = tok.match(/^([A-Za-z]+|\d+)\s*[-~～]\s*([A-Za-z]+|\d+)$/);
+      if (m) {
+        const a = /^[A-Za-z]+$/.test(m[1]) ? colLetterToIndex(m[1]) : parseInt(m[1], 10) - 1;
+        const b = /^[A-Za-z]+$/.test(m[2]) ? colLetterToIndex(m[2]) : parseInt(m[2], 10) - 1;
+        const lo = Math.min(a, b), hi = Math.max(a, b);
+        for (let i = lo; i <= hi; i++) if (i >= 0 && i < total) set.add(i);
+      } else {
+        const idx = /^[A-Za-z]+$/.test(tok) ? colLetterToIndex(tok) : parseInt(tok, 10) - 1;
+        if (!isNaN(idx) && idx >= 0 && idx < total) set.add(idx);
+      }
+    });
+    return [...set].sort((a, b) => a - b);
+  }
+
+  // ---------- 值比较 ----------
+  function isEmpty(v) {
+    return v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
+  }
+  function norm(v, trim) {
+    if (typeof v === 'string') return trim ? v.trim() : v;
+    return v;
+  }
+  function equalVal(a, b, trim) {
+    const ea = isEmpty(a), eb = isEmpty(b);
+    if (ea && eb) return true;
+    if (ea !== eb) return false;
+    const na = norm(a, trim), nb = norm(b, trim);
+    if (na instanceof Date && nb instanceof Date) return na.getTime() === nb.getTime();
+    const an = Number(na), bn = Number(nb);
+    if (na !== '' && nb !== '' && !isNaN(an) && !isNaN(bn)) return an === bn;
+    return String(na) === String(nb);
+  }
+  function cmpVal(a, b, trim) {
+    const ea = isEmpty(a), eb = isEmpty(b);
+    if (ea && eb) return 0;
+    if (ea) return 1;   // 空值始终排最后
+    if (eb) return -1;
+    const na = norm(a, trim), nb = norm(b, trim);
+    if (na instanceof Date && nb instanceof Date) return na.getTime() - nb.getTime();
+    const an = Number(na), bn = Number(nb);
+    if (na !== '' && nb !== '' && !isNaN(an) && !isNaN(bn)) return an - bn;
+    return String(na).localeCompare(String(nb), 'zh-CN');
+  }
+
+  // ---------- 多级稳定排序 ----------
+  function sortRows(rows, cols, dir, trim) {
+    const indexed = rows.map((r, i) => ({ r, i }));
+    indexed.sort((a, b) => {
+      for (const c of cols) {
+        const cmp = cmpVal(a.r[c], b.r[c], trim);
+        if (cmp !== 0) return dir === 'desc' ? -cmp : cmp;
+      }
+      return a.i - b.i; // 稳定排序，保持原相对顺序
+    });
+    return indexed.map(x => x.r);
+  }
+
+  // ---------- 分级合并区间 ----------
+  function computeMerges(rows, cols, trim, skipEmpty) {
+    const merges = [];
+    const n = rows.length;
+    for (const c of cols) {
+      let start = 0;
+      for (let i = 1; i <= n; i++) {
+        let cont = false;
+        if (i < n) {
+          if (skipEmpty && isEmpty(rows[i][c])) {
+            cont = false;
+          } else if (equalVal(rows[i][c], rows[start][c], trim)) {
+            cont = true;
+            // 上级列必须全部相同，否则断开（B 不跨 A，C 不跨 A/B）
+            for (const k of cols) {
+              if (k === c) break;
+              if (!equalVal(rows[i][k], rows[start][k], trim)) { cont = false; break; }
+            }
+          }
+        }
+        if (!cont) {
+          if (i - start > 1) {
+            if (!skipEmpty || !isEmpty(rows[start][c])) {
+              merges.push({ s: { r: start, c }, e: { r: i - 1, c } });
+            }
+          }
+          start = i;
+        }
+      }
+    }
+    return merges;
+  }
+
+  // ---------- 处理单个工作表 ----------
+  function processSheet(ws, opts) {
+    let aoa = XLSX.utils.sheet_to_json(ws, {
+      header: 1, defval: null, raw: true, blankrows: true
+    });
+    const width = opts.colLimit > 0 ? opts.colLimit : detectCols(ws);
+    aoa.forEach(r => { if (Array.isArray(r)) while (r.length < width) r.push(null); });
+
+    let header = null, data;
+    if (opts.hasHeader) {
+      header = aoa[0] || [];
+      data = aoa.slice(1);
+    } else {
+      data = aoa;
+    }
+
+    let rows = data;
+    if (opts.mode === 'sort') {
+      rows = sortRows(rows, opts.cols, opts.dir, opts.trim);
+    }
+
+    const merges = computeMerges(rows, opts.cols, opts.trim, opts.skipEmpty);
+
+    // 清空被合并列的非首行值（仅当前列，不影响其它列）
+    const out = rows.map(r => r.slice());
+    merges.forEach(m => {
+      for (let r = m.s.r + 1; r <= m.e.r; r++) out[r][m.s.c] = null;
+    });
+
+    const finalAoa = header ? [header, ...out] : out;
+    const newWs = XLSX.utils.aoa_to_sheet(finalAoa, { cellDates: true });
+    if (ws['!cols']) newWs['!cols'] = ws['!cols'];
+
+    const offset = opts.hasHeader ? 1 : 0;
+    newWs['!merges'] = merges.map(m => ({
+      s: { r: m.s.r + offset, c: m.s.c },
+      e: { r: m.e.r + offset, c: m.e.c }
+    }));
+
+    const extraCells = merges.reduce((s, m) => s + (m.e.r - m.s.r), 0);
+    return { ws: newWs, merges, out, header, mergeCount: merges.length, extraCells };
+  }
+
+  processBtn.addEventListener('click', () => {
+    if (!workbook) return;
+    const mode = document.querySelector('input[name="colMode"]:checked').value;
+    let colLimit = 0;
+    if (mode === 'manual') {
+      colLimit = parseInt(manualCols.value, 10);
+      if (!colLimit || colLimit <= 0) { setMsg('请输入有效的总列数（大于 0 的整数）。', 'err'); return; }
+    }
+    const totalCols = colLimit > 0 ? colLimit : detectCols(workbook.Sheets[sheetSelect.value]);
+    const cols = parseColInput(mergeColsInput.value, totalCols);
+    if (!cols.length) { setMsg('参与合并的列无效，请检查列范围。', 'err'); return; }
+
+    const opts = {
+      colLimit,
+      cols,
+      mode: mergeMode.value,
+      dir: sortDir.value,
+      hasHeader: hasHeader.checked,
+      skipEmpty: skipEmpty.checked,
+      trim: trimSpace.checked
+    };
+
+    try {
+      processedWb = XLSX.utils.book_new();
+      const names = scopeSel.value === 'all' ? workbook.SheetNames : [sheetSelect.value];
+      let totalMerges = 0, totalExtra = 0, firstResult = null;
+
+      names.forEach(name => {
+        const res = processSheet(workbook.Sheets[name], opts);
+        XLSX.utils.book_append_sheet(processedWb, res.ws, name);
+        totalMerges += res.mergeCount;
+        totalExtra += res.extraCells;
+        if (!firstResult) firstResult = res;
+      });
+
+      exportBtn.disabled = false;
+      setMsg(
+        `处理完成：${names.length} 个工作表，共生成 ${totalMerges} 个合并区域，合并 ${totalExtra} 个重复单元格。`,
+        'ok'
+      );
+      renderPreview(firstResult);
+      previewCard.classList.remove('hidden');
+    } catch (err) {
+      setMsg('处理出错：' + err.message, 'err');
+    }
+  });
+
+  // ---------- 预览（rowspan） ----------
+  function renderPreview(res) {
+    const { out, merges, header } = res;
+    const maxCol = out.reduce((m, r) => Math.max(m, r.length), header ? header.length : 0);
+    const span = {}, hidden = {};
+    merges.forEach(m => {
+      span[m.s.r + '_' + m.s.c] = m.e.r - m.s.r + 1;
+      for (let r = m.s.r + 1; r <= m.e.r; r++) hidden[r + '_' + m.s.c] = true;
+    });
+
+    let html = '<table><thead><tr>';
+    for (let c = 0; c < maxCol; c++) {
+      const h = header ? header[c] : colLetter(c);
+      html += `<th>${escapeHtml(h === null || h === undefined ? '' : String(h))}</th>`;
+    }
+    html += '</tr></thead><tbody>';
+
+    out.slice(0, 50).forEach((row, r) => {
+      html += '<tr>';
+      for (let c = 0; c < maxCol; c++) {
+        if (hidden[r + '_' + c]) continue;
+        const rs = span[r + '_' + c];
+        let v = row[c];
+        if (v === null || v === undefined) v = '';
+        if (v instanceof Date) v = v.toLocaleString();
+        const cls = rs && rs > 1 ? ' class="merged"' : '';
+        const attr = rs && rs > 1 ? ` rowspan="${rs}"` : '';
+        html += `<td${attr}${cls}>${escapeHtml(String(v))}</td>`;
+      }
+      html += '</tr>';
+    });
+    html += '</tbody></table>';
+    previewEl.innerHTML = html;
+  }
+
+  function colLetter(n) {
+    let s = ''; n++;
+    while (n > 0) {
+      const m = (n - 1) % 26;
+      s = String.fromCharCode(65 + m) + s;
+      n = Math.floor((n - 1) / 26);
+    }
+    return s;
+  }
+  function escapeHtml(str) {
+    return str.replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
+
+  exportBtn.addEventListener('click', () => {
+    if (!processedWb) return;
+    XLSX.writeFile(processedWb, `${currentFileName}_相同字段合并.xlsx`);
+  });
+})();
+</script>
+</body>
+</html>
